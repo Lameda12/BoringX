@@ -13,8 +13,8 @@ import { ParamControls } from "./ParamControls";
  * "Take it apart" opens the same recipe, with current input and settings, in the Sandbox.
  */
 export function BlockTool({
-  recipe, blocks, inputLabel = "Input", inputHint, outputLabel = "Result", outputName = "result.txt", acceptFile, inputRows = 10, hideInput = false, renderOutput, extra, regenerateLabel,
-}: { regenerateLabel?: string; renderOutput?: (out: string) => ReactNode; extra?: (out: string, canExport: boolean) => ReactNode; recipe: Recipe; blocks: BlockDef[]; inputLabel?: string; inputHint?: string; outputLabel?: string; outputName?: string; acceptFile?: string; inputRows?: number; /** Generator tools ignore their input; omit the panel (the block keeps working in Sandbox). */ hideInput?: boolean }) {
+  recipe, blocks, inputLabel = "Input", inputHint, outputLabel = "Result", outputName = "result.txt", acceptFile, inputRows = 10, hideInput = false, renderOutput, extra, regenerateLabel, help,
+}: { help?: ReactNode; regenerateLabel?: string; renderOutput?: (out: string) => ReactNode; extra?: (out: string, canExport: boolean) => ReactNode; recipe: Recipe; blocks: BlockDef[]; inputLabel?: string; inputHint?: string; outputLabel?: string; outputName?: string; acceptFile?: string; inputRows?: number; /** Generator tools ignore their input; omit the panel (the block keeps working in Sandbox). */ hideInput?: boolean }) {
   const hintId = useId();
   const lookup = useMemo(() => new Map(blocks.map((b) => [b.id, b])), [blocks]);
   const [input, setInput] = useState(recipe.input);
@@ -106,6 +106,8 @@ export function BlockTool({
         <pre className={`mono text-out ${renderOutput && output ? "sr-only" : ""}`} data-testid="output" aria-live="polite" tabIndex={0}>{output}</pre>
         <p className="meter">{ms !== null ? `${ms < 1 ? "<1" : Math.round(ms)} ms` : ""}</p>
       </section>
+
+      {help}
     </div>
   );
 }
