@@ -198,6 +198,28 @@ describe("convert blocks", () => {
     expect(await run("timestamp", "garbage", {})).toContain("Could not read");
     await fails("timestamp", "0", { tz: "Mars/Base" }, /not a time zone/);
   });
+  it("timestamp rejects impossible calendar dates", async () => {
+    const bad = await run("timestamp", "2026-02-30", { tz: "UTC" });
+    expect(bad).toContain("2026-02-30");
+    expect(bad).toContain("is not a real date: month 02 of 2026 has 28 days");
+    expect(bad).not.toContain("2026-03-02");
+    expect(await run("timestamp", "2026-13-01", {})).toMatch(/does not exist|not a real date|invalid/i);
+    expect(await run("timestamp", "2026-04-31T10:00:00Z", {})).toContain("has 30 days");
+    expect(await run("timestamp", "2026-02-30T10:00:00+02:00", {})).toContain("has 28 days");
+    for (const l of ["Feb 30 2026", "02/30/2026", "2026/02/30", "+002026-02-30"]) expect(await run("timestamp", l, {})).toContain("Use ISO format");
+    expect(await run("timestamp", "2026-01-01T24:30:00Z", {})).toMatch(/does not exist|not a real date|invalid/i);
+    expect(await run("timestamp", "2026-01-01T10:61:00Z", {})).toMatch(/does not exist|not a real date|invalid/i);
+  });
+  it("timestamp handles leap days", async () => {
+    expect(await run("timestamp", "2024-02-29", { tz: "UTC" })).toContain("2024-02-29T00:00:00.000Z");
+    expect(await run("timestamp", "2000-02-29", { tz: "UTC" })).toContain("2000-02-29T00:00:00.000Z");
+    expect(await run("timestamp", "2026-02-29", {})).toMatch(/does not exist|not a real date|invalid/i);
+    expect(await run("timestamp", "1900-02-29", {})).toMatch(/does not exist|not a real date|invalid/i);
+    expect(await run("timestamp", "2026-01-31T23:59:59Z", { tz: "UTC" })).toContain("2026-01-31T23:59:59.000Z");
+    expect(await run("timestamp", "2026-01-31T24:00:00Z", { tz: "UTC" })).toContain("2026-02-01T00:00:00.000Z");
+    expect(await run("timestamp", "2026-01-31 09:30:00.5+02:00", { tz: "UTC" })).toContain("2026-01-31T07:30:00.500Z");
+    expect(await run("timestamp", "2026-01-31t09:30:00z", { tz: "UTC" })).toContain("2026-01-31T09:30:00.000Z");
+  });
   it("timestamp input unit", async () => {
     const ms = await run("timestamp", "86400000", { tz: "UTC", unit: "milliseconds" });
     expect(ms).toContain("ISO UTC:  1970-01-02T00:00:00.000Z");
@@ -224,14 +246,99 @@ describe("convert blocks", () => {
     expect(await run("timezone", "2026-03-07 09:00", { from: "America/Halifax", to: "UTC" })).toMatch(/2026-03-07 13:00:00/); // day before DST: UTC-4
     await fails("timezone", "x", { from: "Nope/Zone" }, /not a time zone/);
   });
+  it("timezone reports nonexistent local times in the spring gap", async () => {
+    const o = await run("timezone", "2026-03-08 02:30", { from: "America/Halifax", to: "UTC" });
+    expect(o).toMatch(/Nonexistent local time/);
+    expect(o).not.toMatch(/UTC\s+2026-03-08 \d\d:/);
+    expect(await run("timezone", "2026-03-08 01:59", { from: "America/Halifax", to: "UTC" })).toMatch(/UTC\s+2026-03-08 05:59:00/);
+    expect(await run("timezone", "2026-03-08 03:00", { from: "America/Halifax", to: "UTC" })).toMatch(/UTC\s+2026-03-08 06:00:00/);
+    expect(await run("timezone", "2026-03-08 02:30", { from: "UTC", to: "UTC" })).toMatch(/UTC\s+2026-03-08 02:30:00/);
+  });
+  it("timezone exposes both offsets for the repeated autumn hour", async () => {
+    const o = await run("timezone", "2026-11-01 01:30", { from: "America/Halifax", to: "UTC" });
+    expect(o).toMatch(/ambiguous/);
+    expect(o).toMatch(/Earlier \(UTC-03:00\)\s+UTC\s+2026-11-01 04:30:00/);
+    expect(o).toMatch(/Later \(UTC-04:00\)\s+UTC\s+2026-11-01 05:30:00/);
+    const e = await run("timezone", "2026-11-01 01:30", { from: "America/Halifax", to: "UTC", ambiguous: "earlier" });
+    expect(e).toMatch(/UTC\s+2026-11-01 04:30:00/);
+    expect(e).not.toMatch(/05:30/);
+    const l = await run("timezone", "2026-11-01 01:30", { from: "America/Halifax", to: "UTC", ambiguous: "later" });
+    expect(l).toMatch(/UTC\s+2026-11-01 05:30:00/);
+    expect(l).not.toMatch(/04:30/);
+    expect(await run("timezone", "2026-11-01 00:59", { from: "America/Halifax", to: "UTC" })).not.toMatch(/ambiguous/);
+    expect(await run("timezone", "2026-11-01 02:00", { from: "America/Halifax", to: "UTC" })).toMatch(/UTC\s+2026-11-01 06:00:00/);
+  });
+  it("timezone date-only input still converts when midnight is skipped", async () => {
+    const o = await run("timezone", "2018-11-04", { from: "America/Sao_Paulo", to: "UTC" });
+    expect(o).not.toMatch(/Nonexistent/);
+    expect(o).toMatch(/UTC\s+2018-11-04 03:00:00/);
+    expect(await run("timezone", "2018-11-04 00:30", { from: "America/Sao_Paulo", to: "UTC" })).toMatch(/Nonexistent/);
+  });
+  it("timezone handles half-hour DST zones and mixed lines", async () => {
+    // Lord Howe: 30 minute shift, gap 02:00-02:30 on 2026-10-04, overlap 01:30-02:00 on 2026-04-05
+    expect(await run("timezone", "2026-10-04 02:15", { from: "Australia/Lord_Howe", to: "UTC" })).toMatch(/Nonexistent/);
+    expect(await run("timezone", "2026-04-05 01:45", { from: "Australia/Lord_Howe", to: "UTC" })).toMatch(/ambiguous/);
+    const o = await run("timezone", "2026-03-08 02:30\n2026-07-01 12:00", { from: "America/Halifax", to: "UTC" });
+    expect(o).toMatch(/Nonexistent/);
+    expect(o).toMatch(/UTC\s+2026-07-01 15:00:00/);
+  });
+  it("timezone ambiguity policy survives sandbox share links", async () => {
+    const { encodeRecipe, decodeRecipe } = await import("@/engine/recipe");
+    const r = { name: "t", input: "2026-11-01 01:30", steps: [{ b: "timezone", p: { from: "America/Halifax", to: "UTC", ambiguous: "later" } }] };
+    const back = await decodeRecipe(await encodeRecipe(r));
+    expect(back.steps[0].p.ambiguous).toBe("later");
+    expect(await run("timezone", back.input, back.steps[0].p)).toMatch(/UTC\s+2026-11-01 05:30:00/);
+  });
   it("units", async () => {
     expect(await run("units", "10 km to mi")).toBe("10 km = 6.21371 mi");
     expect(await run("units", "212 f to c")).toBe("212 f = 100 c");
-    expect(await run("units", "1 gib to mib")).toBe("1 gib = 1024 mib");
+    expect(await run("units", "1 gib to mib")).toBe("1 GiB = 1024 MiB");
     expect(await run("units", "1 kg to lb")).toContain("2.20462");
     expect(await run("units", "5 km to kg")).toContain("Cannot convert");
     expect(await run("units", "5 zorp to kg")).toContain("Unknown unit");
     expect(await run("units", "2 cups")).toContain("= 473.176");
+  });
+  it("units: bits, bytes, decimal and binary data units", async () => {
+    expect(await run("units", "1 byte to bit")).toBe("1 byte = 8 bits");
+    expect(await run("units", "8 bits to bytes")).toBe("8 bits = 1 byte");
+    expect(await run("units", "1 MB to MiB")).toBe("1 MB = 0.953674 MiB");
+    expect(await run("units", "1 MiB to MB")).toBe("1 MiB = 1.04858 MB");
+    expect(await run("units", "1 MB to Mb")).toBe("1 MB = 8 Mbit");
+    expect(await run("units", "1 Mbit to kB")).toBe("1 Mbit = 125 kB");
+    expect(await run("units", "1 Mb to MB")).toBe("1 Mbit = 0.125 MB");
+    expect(await run("units", "1 MB to mbit")).toBe("1 MB = 8 Mbit");
+    expect(await run("units", "1 kB to B")).toBe("1 kB = 1000 bytes");
+    expect(await run("units", "1 KiB to bytes")).toBe("1 KiB = 1024 bytes");
+    expect(await run("units", "1 megabyte to mebibytes")).toBe("1 MB = 0.953674 MiB");
+  });
+  it("units: legacy lowercase data aliases are kept and shown canonically", async () => {
+    expect(await run("units", "1 MB to mb")).toBe("1 MB = 1 MB");
+    expect(await run("units", "1 kb to b")).toBe("1 kB = 1000 bytes");
+    expect(await run("units", "1 gb to mb")).toBe("1 GB = 1000 MB");
+    expect(await run("units", "2 tib to gib")).toBe("2 TiB = 2048 GiB");
+  });
+  it("units: exact-case symbols, mixed case and negative plurals", async () => {
+    expect(await run("units", "1 Kb to bits")).toBe("1 kbit = 1000 bits");
+    expect(await run("units", "1 Gb to MB")).toBe("1 Gbit = 125 MB");
+    expect(await run("units", "1 Tb to GB")).toBe("1 Tbit = 125 GB");
+    expect(await run("units", "1 KB to B")).toBe("1 kB = 1000 bytes");
+    expect(await run("units", "1 mB to MB")).toBe("1 MB = 1 MB");
+    expect(await run("units", "-1 byte to bit")).toBe("-1 byte = -8 bits");
+    expect(await run("units", "0.5 byte to bit")).toBe("0.5 bytes = 4 bits");
+  });
+  it("units: a bare data amount lists canonical names", async () => {
+    const o = await run("units", "1 byte");
+    expect(o).toContain("= 8 bits");
+    expect(o).toContain("= 0.001 kB");
+    expect(o).toMatch(/= 9\.5367\d+e-7 MiB/);
+    expect(o).not.toMatch(/ mb$/m);
+  });
+  it("units: help text lists every supported data unit", async () => {
+    const { DATA_UNIT_HELP } = await import("@/tools/units");
+    const flat = DATA_UNIT_HELP.flatMap((g) => g.units).join(" ");
+    for (const u of ["bit", "byte", "kB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB", "kbit", "Mbit", "Gbit", "Tbit", "Kb", "Mb", "Gb", "Tb"]) expect(flat).toContain(u);
+    expect(DATA_UNIT_HELP.map((g) => g.label).join(" ")).toMatch(/Decimal/);
+    expect(DATA_UNIT_HELP.map((g) => g.label).join(" ")).toMatch(/Binary/);
   });
   it("color", async () => {
     const o = await run("color", "#1f3fa8");

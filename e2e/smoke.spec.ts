@@ -9,9 +9,9 @@ test.describe("home", () => {
   test("filters tools as you type and offers to build when nothing matches", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByRole("heading", { level: 1 })).toContainText("Boring");
-    await expect(page.locator("a.tool-row")).toHaveCount(42); // 41 tools + sandbox
+    await expect(page.locator("a.tool-row")).toHaveCount(43); // 42 tools + sandbox
     await page.locator("#hero-q").fill("pdf");
-    await expect(page.locator("a.tool-row")).toHaveCount(5);
+    await expect(page.locator("a.tool-row")).toHaveCount(6);
     await page.locator("#hero-q").fill("zzqx wibble");
     const build = page.getByRole("link", { name: "Build Boring zzqx wibble" });
     await expect(build).toBeVisible();
@@ -83,6 +83,15 @@ test("Image: strip EXIF from a real JPEG with GPS", async ({ page }) => {
   await expect(page.locator(".stat-v", { hasText: "EXIF" })).toBeVisible();
 });
 
+test("Text: case converter splits acronym boundaries", async ({ page }) => {
+  await page.goto("/case-converter");
+  await page.locator("textarea").first().fill("XMLHttpRequest");
+  await page.getByLabel("Case", { exact: true }).selectOption("snake");
+  await expect(out(page)).toHaveText("xml_http_request");
+  await page.getByLabel("Case", { exact: true }).selectOption("kebab");
+  await expect(out(page)).toHaveText("xml-http-request");
+});
+
 test("Text: case converter and take it apart", async ({ page }) => {
   await page.goto("/case-converter");
   await expect(out(page)).toContainText("The Quick Brown Fox");
@@ -120,6 +129,9 @@ test("Data: JSON formatter explains errors, CSV converts both ways", async ({ pa
   await expect(out(page)).toHaveText("id IN (1001, 1002, 1003, 1004)");
   await page.goto("/json-to-typescript");
   await expect(out(page)).toContainText("export interface Root");
+  await page.getByLabel("JSON sample", { exact: true }).fill('[{"a":{"x":1}},{"a":{"y":2}},{"a":null}]');
+  await expect(out(page)).toContainText("export type Root = RootItem[];");
+  await expect(out(page)).not.toContainText("Root2");
 });
 
 test("Data: CSV to Excel builds an xlsx and reads it back", async ({ page }) => {
@@ -202,10 +214,21 @@ test("Convert: timestamp, time zone, units, color, base", async ({ page }) => {
   await page.getByLabel(/Timestamps or dates/).fill("86400000");
   await expect(out(page)).toContainText("1970-01-02T00:00:00.000Z");
   await expect(out(page)).toContainText("read as: milliseconds");
+  await expect(page.getByText(/Supported: epoch seconds or milliseconds/)).toBeVisible();
+  await page.getByLabel("Timestamps or dates, one per line").fill("2026-02-30\n2024-02-29");
+  await expect(out(page)).toContainText("is not a real date");
+  await expect(out(page)).not.toContainText("2026-03-02");
+  await expect(out(page)).toContainText("2024-02-29T00:00:00.000Z");
   await page.goto("/time-zone");
   await expect(out(page)).toContainText("Asia/Tokyo");
   await page.goto("/units");
   await expect(out(page)).toContainText("10 km = 6.21371 mi");
+  await page.getByLabel("Conversions, one per line").fill("1 byte to bit\n1 MB to MiB");
+  await expect(out(page)).toContainText("1 byte = 8 bits");
+  await expect(out(page)).toContainText("1 MB = 0.953674 MiB");
+  const help = page.getByRole("region", { name: "Data units" });
+  await expect(help).toContainText("KiB");
+  await expect(help).toContainText("Mbit");
   await page.goto("/color");
   await expect(out(page)).toContainText("rgb(31 63 168)");
   await expect(page.getByRole("img", { name: /Swatch/ })).toBeVisible();
@@ -230,6 +253,20 @@ test("Convert: cron explainer lists runs, reports errors and opens in the Sandbo
   await expect(page).toHaveURL(/\/sandbox#r=/);
   await expect(page.locator(".step-title")).toHaveText(["Cron explainer"]);
   await expect(out(page)).toContainText("Next 5 runs in Asia/Tokyo");
+});
+
+test("Time zone: DST gap is reported, repeated hour offers both, policy survives a sandbox link", async ({ page }) => {
+  await page.goto("/time-zone");
+  const input = page.getByLabel("Date and time in the source zone");
+  await input.fill("2026-03-08 02:30\n2026-11-01 01:30");
+  await expect(out(page)).toContainText("Nonexistent local time");
+  await expect(out(page)).toContainText("ambiguous");
+  await expect(out(page)).toContainText("UTC-03:00");
+  await expect(out(page)).toContainText("UTC-04:00");
+  const r = { name: "", input: "2026-11-01 01:30", steps: [{ b: "timezone", p: { from: "America/Halifax", to: "UTC", ambiguous: "later" } }] };
+  await page.goto("/sandbox#r=p." + Buffer.from(JSON.stringify(r)).toString("base64url"));
+  await expect(out(page)).toContainText("2026-11-01 05:30:00");
+  await expect(out(page)).not.toContainText("04:30:00");
 });
 
 test("Files: checksum, zip, svg to png, favicon", async ({ page }) => {
@@ -358,7 +395,7 @@ test.describe("trust", () => {
     const csp = res!.headers()["content-security-policy"];
     expect(csp).toContain("connect-src 'self' blob: data:");
     expect(csp).not.toMatch(/https?:\/\//);
-    for (const p of ["/json-formatter", "/pdf-merge", "/sandbox", "/qr-code"]) { await page.goto(p); await page.waitForLoadState("networkidle"); }
+    for (const p of ["/json-formatter", "/pdf-merge", "/pdf-organize", "/sandbox", "/qr-code"]) { await page.goto(p); await page.waitForLoadState("networkidle"); }
     expect(external).toEqual([]);
     const w = await page.request.get("/workers/custom-js.js");
     expect(w.headers()["content-security-policy"]).toContain("connect-src 'none'");
@@ -405,4 +442,86 @@ test("PWA: manifest, service worker and offline reload", async ({ page, context 
   await page.goto("/uuid");
   await expect(page.getByTestId("output")).toHaveText(/[0-9a-f-]{36}/);
   await context.setOffline(false);
+});
+
+test("failed output cannot overwrite the clipboard or be downloaded", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/placeholder-image");
+  const copy = page.getByRole("button", { name: "Copy", exact: true });
+  const download = page.getByRole("button", { name: "Download", exact: true });
+  await expect(copy).toBeEnabled();
+  await expect(download).toBeEnabled();
+  await page.evaluate(() => navigator.clipboard.writeText("keep me"));
+  await page.getByLabel("Width").fill("-1");
+  await expect(page.locator(".note-error")).toBeVisible();
+  await expect(copy).toBeDisabled();
+  await expect(download).toBeDisabled();
+  await expect(page.getByRole("button", { name: "PNG" })).toBeDisabled();
+  await copy.evaluate((b: HTMLButtonElement) => b.click()); // bypasses Playwright checks; the browser must still not fire it
+  await download.evaluate((b: HTMLButtonElement) => b.click());
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("keep me");
+  await page.getByLabel("Width").fill("300");
+  await expect(copy).toBeEnabled();
+  await expect(download).toBeEnabled();
+  await expect(page.getByRole("button", { name: "PNG" })).toBeEnabled();
+  await copy.click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("<svg");
+});
+
+test("Sandbox output actions follow the result state", async ({ page }) => {
+  await page.goto("/sandbox");
+  const copy = page.getByRole("button", { name: "Copy", exact: true });
+  const download = page.getByRole("button", { name: "Download", exact: true });
+  await expect(copy).toBeEnabled();
+  await expect(download).toBeEnabled();
+  await page.getByRole("button", { name: "Remove SQL IN list" }).click();
+  await page.getByText("Add a block").click();
+  await page.getByRole("button", { name: /JSON to TypeScript/ }).click();
+  await expect(alert(page).first()).toContainText(/Invalid JSON/);
+  await expect(copy).toBeDisabled();
+  await expect(download).toBeDisabled();
+  await page.getByLabel("Input", { exact: true }).fill('{"a":1}');
+  await expect(copy).toBeEnabled();
+  await expect(download).toBeEnabled();
+});
+
+test.describe("password: Generate again", () => {
+  test("makes a new batch with unchanged settings and keeps keyboard focus", async ({ page }) => {
+    await page.goto("/password");
+    await expect(out(page)).toHaveText(/\S/); // wait for hydration before editing controlled inputs
+    await page.getByLabel("Length").fill("24");
+    await page.getByLabel("How many").fill("4");
+    await expect(out(page)).toHaveText(/^(\S{24}\n){3}\S{24}$/);
+    const first = await out(page).textContent();
+    const btn = page.getByRole("button", { name: "Generate again" });
+    await btn.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => out(page).textContent()).not.toBe(first);
+    await expect(out(page)).toHaveText(/^(\S{24}\n){3}\S{24}$/);
+    await expect(btn).toBeFocused();
+    const second = await out(page).textContent();
+    await page.keyboard.press("Space");
+    await expect.poll(() => out(page).textContent()).not.toBe(second);
+    await expect(btn).toBeFocused();
+    await expect(page.getByLabel("Length")).toHaveValue("24");
+    await expect(page.getByLabel("How many")).toHaveValue("4");
+  });
+
+  test("does not generate while settings are invalid", async ({ page }) => {
+    await page.goto("/password");
+    await expect(out(page)).toHaveText(/\S/);
+    for (const l of ["a-z", "A-Z", "0-9", "Symbols"]) await page.getByLabel(l, { exact: true }).uncheck();
+    await expect(alert(page)).toContainText("Select at least one character type");
+    const btn = page.getByRole("button", { name: "Generate again" });
+    await expect(btn).toHaveAttribute("aria-disabled", "true");
+    await btn.click({ force: true });
+    await btn.focus();
+    await page.keyboard.press("Enter");
+    await expect(out(page)).toHaveText("");
+    await expect(alert(page)).toContainText("Select at least one character type");
+    await expect(btn).toBeFocused();
+    await page.getByLabel("a-z", { exact: true }).check();
+    await expect(btn).not.toHaveAttribute("aria-disabled", "true");
+    await expect(out(page)).toHaveText(/^(\S{20}\n){2}\S{20}$/);
+  });
 });
