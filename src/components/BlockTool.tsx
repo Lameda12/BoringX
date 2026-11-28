@@ -13,14 +13,16 @@ import { ParamControls } from "./ParamControls";
  * "Take it apart" opens the same recipe, with current input and settings, in the Sandbox.
  */
 export function BlockTool({
-  recipe, blocks, inputLabel = "Input", inputHint, outputLabel = "Result", outputName = "result.txt", acceptFile, inputRows = 10, hideInput = false, renderOutput, extra,
-}: { renderOutput?: (out: string) => ReactNode; extra?: (out: string, canExport: boolean) => ReactNode; recipe: Recipe; blocks: BlockDef[]; inputLabel?: string; inputHint?: string; outputLabel?: string; outputName?: string; acceptFile?: string; inputRows?: number; /** Generator tools ignore their input; omit the panel (the block keeps working in Sandbox). */ hideInput?: boolean }) {
+  recipe, blocks, inputLabel = "Input", inputHint, outputLabel = "Result", outputName = "result.txt", acceptFile, inputRows = 10, hideInput = false, renderOutput, extra, regenerateLabel,
+}: { regenerateLabel?: string; renderOutput?: (out: string) => ReactNode; extra?: (out: string, canExport: boolean) => ReactNode; recipe: Recipe; blocks: BlockDef[]; inputLabel?: string; inputHint?: string; outputLabel?: string; outputName?: string; acceptFile?: string; inputRows?: number; /** Generator tools ignore their input; omit the panel (the block keeps working in Sandbox). */ hideInput?: boolean }) {
   const hintId = useId();
   const lookup = useMemo(() => new Map(blocks.map((b) => [b.id, b])), [blocks]);
   const [input, setInput] = useState(recipe.input);
   const [steps, setSteps] = useState<Step[]>(() => recipe.steps.map((s) => ({ b: s.b, p: { ...defaultParams(lookup.get(s.b)!), ...s.p } })));
   const [output, setOutput] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const [runs, setRuns] = useState(0);
   const [ms, setMs] = useState<number | null>(null);
   const [href, setHref] = useState("/sandbox");
   const [pending, setPending] = useState(true);
@@ -35,10 +37,11 @@ export function BlockTool({
       if (id !== seq.current) return;
       setOutput(r.error ? "" : r.output);
       setError(r.error?.message ?? null);
+      setInvalid(!!r.error);
       setMs(performance.now() - t0);
       setPending(false);
     });
-  }, [input, steps, lookup]);
+  }, [input, steps, lookup, runs]);
 
   useEffect(() => {
     let live = true;
@@ -89,6 +92,9 @@ export function BlockTool({
         <header className="panel-head">
           <h2>{outputLabel}</h2>
           <div className="panel-actions">
+            {regenerateLabel && (
+              <button type="button" className="btn" aria-disabled={invalid || undefined} onClick={() => { if (!invalid) setRuns((n) => n + 1); }}>{regenerateLabel}</button>
+            )}
             <CopyBtn text={output} disabled={!canExport} />
             <DownloadBtn data={output} name={outputName} type="text/plain" disabled={!canExport} />
             {extra?.(output, canExport)}
