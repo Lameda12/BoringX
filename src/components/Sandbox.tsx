@@ -6,6 +6,7 @@ import { decodeRecipe, encodeRecipe } from "@/engine/recipe";
 import { defaultParams, CATEGORIES, type Params, type Recipe } from "@/engine/types";
 import { Btn, CopyBtn, DownloadBtn, ErrorNote } from "./kit";
 import { ParamControls } from "./ParamControls";
+import { canUseOutput } from "@/lib/output";
 import { copyText } from "@/lib/clipboard";
 
 type UStep = { uid: string; b: string; p: Params };
@@ -33,10 +34,12 @@ export function Sandbox() {
   const [peek, setPeek] = useState<number | null>(null);
   const [saved, setSaved] = useState<Saved[]>([]);
   const [filter, setFilter] = useState("");
-  const [withInput, setWithInput] = useState(true);
+  const [withInput, setWithInput] = useState(false);
   const [link, setLink] = useState("");
   const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [pending, setPending] = useState(true);
   const seq = useRef(0);
+  const canExport = canUseOutput({ output, error, pending });
 
   const apply = useCallback((r: Recipe) => {
     setName(r.name); setInput(r.input);
@@ -60,9 +63,10 @@ export function Sandbox() {
 
   useEffect(() => {
     const id = ++seq.current;
+    setPending(true);
     runPipeline(input, steps.map((s) => ({ b: s.b, p: s.p })), blockById).then((r) => {
       if (id !== seq.current) return;
-      setResults(r.results); setOutput(r.error ? "" : r.output); setError(r.error ?? null);
+      setResults(r.results); setOutput(r.error ? "" : r.output); setError(r.error ?? null); setPending(false);
     });
   }, [input, steps]);
 
@@ -91,9 +95,14 @@ export function Sandbox() {
         </div>
         <div className="row">
           <Btn primary onClick={save}>Save</Btn>
-          <Btn onClick={async () => { await copyText(link); setNotice(link.length > 8000 ? "Link copied, but it is very long. Untick \"Include input\" to shorten it." : "Link copied. It opens and runs with no server."); }}>Copy share link</Btn>
-          <label className="check"><input type="checkbox" checked={withInput} onChange={(e) => setWithInput(e.target.checked)} /> Include input in link</label>
+          <Btn onClick={async () => { await copyText(link); setNotice(link.length > 8000 ? (withInput ? "Link copied, but it is very long. Untick \"Include input\" to shorten it." : "Link copied, but it is very long. Some apps may truncate it.") : "Link copied. It opens and runs with no server."); }}>Copy share link</Btn>
+          <label className="check"><input type="checkbox" checked={withInput} onChange={(e) => { setWithInput(e.target.checked); setNotice(null); }} aria-describedby="share-input-help" /> Include input in link</label>
         </div>
+        <p className="help" id="share-input-help">
+          {withInput
+            ? "Your input is encoded into the link, so anyone who has the link can read it. It is not uploaded to a server."
+            : "The link contains your steps and their settings (including any text typed into step options), but not the input box. Recipients start with an empty input. Nothing is uploaded to a server either way."}
+        </p>
         {notice && <p className="help" role="status">{notice}</p>}
       </section>
 
@@ -153,7 +162,7 @@ export function Sandbox() {
       </section>
 
       <section className="panel">
-        <header className="panel-head"><h2>Output</h2><div className="panel-actions"><CopyBtn text={output} /><DownloadBtn data={output} name={isSvg ? "output.svg" : "output.txt"} type={isSvg ? "image/svg+xml" : "text/plain"} /></div></header>
+        <header className="panel-head"><h2>Output</h2><div className="panel-actions"><CopyBtn text={output} disabled={!canExport} /><DownloadBtn disabled={!canExport} data={output} name={isSvg ? "output.svg" : "output.txt"} type={isSvg ? "image/svg+xml" : "text/plain"} /></div></header>
         <ErrorNote error={error ? `Block ${error.index + 1} (${blockById(steps[error.index]?.b)?.name ?? "?"}): ${error.message}` : null} />
         {isSvg && !error && /* eslint-disable-next-line @next/next/no-img-element */ <img className="preview-img" alt="SVG output" src={`data:image/svg+xml;utf8,${encodeURIComponent(output)}`} />}
         <pre className="mono text-out" data-testid="output" aria-live="polite" tabIndex={0}>{output}</pre>
